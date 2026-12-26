@@ -1,0 +1,50 @@
+name: Build dictionary
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: build-dictionary
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test
+        run: python -m unittest discover -s tests -v
+      - name: Khôi phục checkpoint
+        run: |
+          mkdir -p work dist
+          gh release list --limit 100 --json tagName --jq '.[].tagName' > tags.txt
+          if grep -qx checkpoint tags.txt; then
+            gh release download checkpoint -p state.db.zst -D work
+            zstd -d --rm work/state.db.zst
+          fi
+      - name: Xử lý Wikipedia
+        run: python -u build.py --max-minutes 270 --show 50
+      - name: Lưu JSON
+        run: |
+          shopt -s nullglob
+          files=(dist/*)
+          if [ ${#files[@]} -gt 0 ]; then
+            gh release view dictionary >/dev/null 2>&1 || gh release create dictionary --title "Từ điển" --notes "Nguồn: Wikipedia tiếng Việt (CC BY-SA 4.0)"
+            gh release upload dictionary "${files[@]}" --clobber
+          fi
+      - name: Lưu checkpoint
+        run: |
+          zstd -T0 -3 work/state.db -o state.db.zst
+          gh release view checkpoint >/dev/null 2>&1 || gh release create checkpoint --title "Checkpoint" --notes "Tự động" --latest=false
+          gh release upload checkpoint state.db.zst --clobber
+      - name: Chạy tiếp
+        run: |
+          if [ "$(cat work/status.txt)" = "continue" ]; then
+            gh workflow run build.yml --ref "$GITHUB_REF_NAME"
+          fi
