@@ -24,8 +24,8 @@ jobs:
         run: |
           mkdir -p work dist
           gh release list --limit 100 --json tagName --jq '.[].tagName' > tags.txt
-          if grep -qx checkpoint tags.txt; then
-            gh release download checkpoint -p state.db.zst -D work
+          if grep -qx checkpoint-en tags.txt; then
+            gh release download checkpoint-en -p state.db.zst -D work
             zstd -d --rm work/state.db.zst
           fi
       - name: Xử lý Wikipedia
@@ -35,14 +35,14 @@ jobs:
           shopt -s nullglob
           files=(dist/*)
           if [ ${#files[@]} -gt 0 ]; then
-            gh release view dictionary >/dev/null 2>&1 || gh release create dictionary --title "Từ điển" --notes "Nguồn: Wikipedia tiếng Việt (CC BY-SA 4.0)"
-            gh release upload dictionary "${files[@]}" --clobber
+            gh release view dictionary-en >/dev/null 2>&1 || gh release create dictionary-en --title "Từ điển tiếng Anh" --notes "Nguồn: Wikipedia tiếng Anh (CC BY-SA 4.0)"
+            gh release upload dictionary-en "${files[@]}" --clobber
           fi
       - name: Lưu checkpoint
         run: |
           zstd -T0 -3 work/state.db -o state.db.zst
-          gh release view checkpoint >/dev/null 2>&1 || gh release create checkpoint --title "Checkpoint" --notes "Tự động" --latest=false
-          gh release upload checkpoint state.db.zst --clobber
+          gh release view checkpoint-en >/dev/null 2>&1 || gh release create checkpoint-en --title "Checkpoint" --notes "Tự động" --latest=false
+          gh release upload checkpoint-en state.db.zst --clobber
       - name: Chạy tiếp
         run: |
           if [ "$(cat work/status.txt)" = "continue" ]; then

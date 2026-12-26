@@ -7,18 +7,18 @@ import build
 
 class T(unittest.TestCase):
     def test_text(self):
-        got = list(build.bigrams("[[Học tập|Học hành]] {{x}} chăm chỉ, hòa bình world cup quý gì"))
-        self.assertIn(("học", "hành"), got)
-        self.assertIn(("hoà", "bình"), got)
-        self.assertIn(("quý", "gì"), got)
-        self.assertNotIn(("chỉ", "hoà"), got)
-        self.assertFalse(any("world" in p for p in got))
+        got = list(build.bigrams("[[New York|The city]] {{x}} don\u2019t stop, 'hello world' caf\u00e9 au lait"))
+        self.assertIn(("the", "city"), got)
+        self.assertIn(("don't", "stop"), got)
+        self.assertIn(("hello", "world"), got)
+        self.assertIn(("au", "lait"), got)
+        self.assertNotIn(("stop", "hello"), got)
 
     def test_resume_and_stop(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             page = "<page><ns>0</ns><revision><text>{}</text></revision></page>"
-            texts = ["học hành", "học tập", "học sinh", "nhà cửa"]
+            texts = ["good morning", "good night", "good luck", "thank you"]
             (d / "x.bz2").write_bytes(bz2.compress(
                 ("<mediawiki>" + "".join(page.format(t) for t in texts) + "</mediawiki>").encode()))
             cmd = [sys.executable, str(ROOT / "build.py"), "--dump", d / "x.bz2", "--work", d / "w",

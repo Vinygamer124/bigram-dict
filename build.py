@@ -1,39 +1,21 @@
 #!/usr/bin/env python3
-"""Tạo từ điển ghép từ tiếng Việt (A -> B) từ dump Wikipedia. Chỉ dùng thư viện chuẩn."""
-import argparse, bz2, gzip, html, json, re, shutil, sqlite3, sys, time, unicodedata, urllib.request
+"""Tạo từ điển ghép từ tiếng Anh (A -> B) từ dump Wikipedia tiếng Anh. Chỉ dùng thư viện chuẩn."""
+import argparse, bz2, gzip, html, json, re, shutil, sqlite3, sys, time, urllib.request
 import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
 
 MILESTONES = [10_000, 50_000, 100_000, 500_000, 1_000_000]
-BASE = "https://dumps.wikimedia.org/viwiki/"
-UA = {"User-Agent": "vi-bigram-dict/1.0 (GitHub Actions; open-source keyboard dictionary)"}
+BASE = "https://dumps.wikimedia.org/enwiki/"
+UA = {"User-Agent": "en-bigram-dict/1.0 (GitHub Actions; open-source keyboard dictionary)"}
 
-# ---------- âm tiết tiếng Việt ----------
-TONES = "\u0300\u0301\u0303\u0309\u0323"
-SYLLABLE = re.compile(
-    r"^(ngh|ng|nh|ch|gh|gi|kh|ph|qu|th|tr|[bcdđghklmnpqrstvx])?"
-    r"[aăâeêioôơuưy]{1,3}(ch|ng|nh|[cmnpt])?$")
+# ---------- từ tiếng Anh ----------
+WORD = re.compile(r"[a-z]+(?:'[a-z]+)?")
 
-def _nfc(s): return unicodedata.normalize("NFC", s)
-
-# chuẩn hoá vị trí dấu về kiểu mới: hoà, hoá, khoẻ, thuý
-STYLE = []
-for t in TONES:
-    for a, b in (("o", "a"), ("o", "e"), ("u", "y")):
-        STYLE.append((_nfc(a + t) + b, a + _nfc(b + t)))
-
-def normalize_syllable(w):
-    for old, new in STYLE:
-        if w.endswith(old) and not (old[1] == "y" and w[:-2].endswith("q")):
-            return w[:-2] + new
-    return w
-
-def is_vietnamese(w):
-    if len(w) > 8:
-        return False
-    plain = "".join(c for c in unicodedata.normalize("NFD", w) if c not in TONES)
-    return bool(SYLLABLE.match(_nfc(plain)))
+def is_english(w):
+    if len(w) == 1:
+        return w in ("a", "i")
+    return len(w) <= 20 and bool(WORD.fullmatch(w))
 
 # ---------- làm sạch wikitext ----------
 def clean(text):
@@ -49,14 +31,14 @@ def clean(text):
     text = re.sub(r"\[\[(?:[^\]|]*\|)?([^\]]*)\]\]", r"\1", text)
     text = re.sub(r"\[https?://[^\s\]]*|https?://\S+", " . ", text)
     text = re.sub(r"<[^>]+>|'{2,}", "", text)
-    return _nfc(html.unescape(text)).lower()
+    return html.unescape(text).lower().replace("\u2019", "'")
 
 def bigrams(text):
-    for segment in re.split(r"[^\w\s]+|\n+|_", clean(text)):
+    for segment in re.split(r"[^\w\s']+|\n+|_", clean(text)):
         prev = None
         for w in segment.split():
-            w = normalize_syllable(w)
-            if not is_vietnamese(w):
+            w = w.strip("'")
+            if not is_english(w):
                 prev = None
                 continue
             if prev:
@@ -67,18 +49,31 @@ def bigrams(text):
 def fetch(url):
     return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=120)
 
-def dump_url(date):
-    return f"{BASE}{date}/viwiki-{date}-pages-articles.xml.bz2"
-
-def latest_date():
+def latest_parts():
+    """Danh sách URL các phần của bản dump enwiki mới nhất đã tạo xong."""
     dates = sorted(re.findall(r'href="(\d{8})/"', fetch(BASE).read().decode()), reverse=True)
-    for d in dates:  # bỏ qua dump đang tạo dở
+    for d in dates:
         try:
-            urllib.request.urlopen(urllib.request.Request(dump_url(d), headers=UA, method="HEAD"), timeout=60)
-            return d
-        except OSError:
-            pass
-    sys.exit("Không tìm thấy dump viwiki")
+            job = json.load(fetch(f"{BASE}{d}/dumpstatus.json"))["jobs"]["articlesdump"]
+        except (OSError, KeyError, ValueError):
+            continue
+        found = []
+        for name in job.get("files", {}):
+            m = re.search(r"pages-articles(\d+)\.xml-p(\d+)p\d+\.bz2$", name)
+            if m:
+                found.append((int(m[1]), int(m[2]), name))
+        if job.get("status") == "done" and found:
+            return d, [f"{BASE}{d}/{name}" for _, _, name in sorted(found)]
+    sys.exit("Không tìm thấy dump enwiki")
+
+def download(url, path):
+    if path.exists():
+        return
+    print("Đang tải", url, flush=True)
+    tmp = path.with_suffix(".part")
+    with fetch(url) as r, open(tmp, "wb") as f:
+        shutil.copyfileobj(r, f, 1 << 20)
+    tmp.rename(path)
 
 def pages(path):
     with bz2.open(path, "rb") as f:
@@ -124,7 +119,7 @@ def export(db, out, size, min_count, name=None):
         total += 1
     meta = {"target": size, "pairs": total, "pages": int(get(db, "pages", 0)),
             "dump": get(db, "dump"), "license": "CC BY-SA 4.0",
-            "source": "Wikipedia tiếng Việt"}
+            "source": "Wikipedia tiếng Anh"}
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"{name or f'dict_{size}'}.json"
     with open(path, "w", encoding="utf-8") as f:
@@ -145,11 +140,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--work", default="work", type=Path)
     p.add_argument("--out", default="dist", type=Path)
-    p.add_argument("--dump", type=Path, help="dùng file .xml.bz2 có sẵn")
+    p.add_argument("--dump", type=Path, nargs="+", help="dùng các file .xml.bz2 có sẵn")
     p.add_argument("--min-count", type=int, default=3)
     p.add_argument("--batch", type=int, default=500)
     p.add_argument("--show", type=int, default=50, help="số từ mới in ra mỗi đợt, 0 = in hết")
     p.add_argument("--max-minutes", type=float, default=300)
+    p.add_argument("--max-rows", type=int, default=15_000_000, help="vượt mức này thì bỏ cặp hiếm")
     p.add_argument("--milestones", default=",".join(map(str, MILESTONES)))
     a = p.parse_args()
     start = time.time()
@@ -162,24 +158,32 @@ def main():
         status.write_text("done")
         return print("Đã hoàn thành từ trước.")
 
-    dump = a.dump
-    if not dump:
-        date = get(db, "dump") or latest_date()  # cố định 1 bản dump để resume đúng
-        put(db, "dump", date); db.commit()
-        dump = a.work / f"viwiki-{date}.xml.bz2"
-        if not dump.exists():
-            print("Đang tải", dump_url(date), flush=True)
-            tmp = dump.with_suffix(".part")
-            with fetch(dump_url(date)) as r, open(tmp, "wb") as f:
-                shutil.copyfileobj(r, f, 1 << 20)
-            tmp.rename(dump)
+    if a.dump:
+        parts = [str(x) for x in a.dump]
+    elif get(db, "parts"):
+        parts = json.loads(get(db, "parts"))  # cố định 1 bản dump để resume đúng
+    else:
+        date, parts = latest_parts()
+        put(db, "dump", date); put(db, "parts", json.dumps(parts)); db.commit()
 
     done = int(get(db, "pages", 0))
     reached = int(get(db, "reached", 0))  # số mốc đã xuất
     batch = Counter()
+    part = int(get(db, "part", 0))
+    offset = int(get(db, "offset", 0))  # số trang đã xử lý trong phần hiện tại
+    commits = 0
 
-    def commit(n):
-        nonlocal reached
+    def prune():
+        for limit in (1, a.min_count - 1):
+            rows = db.execute("SELECT count(*) FROM pairs").fetchone()[0]
+            if rows <= a.max_rows or limit < 1:
+                return
+            db.execute("DELETE FROM pairs WHERE c <= ?", (limit,))
+            print(f"Dọn cặp hiếm (<= {limit} lần), trước đó có {rows:,} cặp", flush=True)
+
+    def commit(n, pos):
+        nonlocal reached, commits
+        commits += 1
         with db:  # số đếm và vị trí được lưu trong cùng 1 transaction
             new = []
             for (x, y), c in batch.items():
@@ -189,6 +193,10 @@ def main():
                 if total_c - c < a.min_count <= total_c:  # vừa đạt chuẩn, mỗi cặp chỉ in 1 lần
                     new.append((total_c, x, y))
             put(db, "pages", n)
+            put(db, "part", pos[0])
+            put(db, "offset", pos[1])
+            if commits % 20 == 0:
+                prune()
         batch.clear()
         new.sort(reverse=True)
         for c, x, y in new[:a.show or None]:
@@ -214,18 +222,30 @@ def main():
             put(db, "finished", 1)
         status.write_text("done")
 
-    n = 0
-    for n, text in enumerate(pages(dump), 1):
-        if n <= done:
-            continue
-        batch.update(bigrams(text))
-        if n % a.batch == 0:
-            if commit(n):
-                return finish()
-            if time.time() - start > a.max_minutes * 60:
-                status.write_text("continue")
-                return print("Hết thời gian, đã lưu checkpoint.")
-    commit(max(n, done))
+    n = done
+    for i in range(part, len(parts)):
+        path = Path(parts[i])
+        if not a.dump:
+            path = a.work / parts[i].rsplit("/", 1)[-1]
+            download(parts[i], path)
+        print(f"Phần {i + 1}/{len(parts)}: {path.name}", flush=True)
+        for pos, text in enumerate(pages(path), 1):
+            if pos <= offset:
+                continue
+            n += 1
+            batch.update(bigrams(text))
+            if n % a.batch == 0:
+                if commit(n, (i, pos)):
+                    return finish()
+                if time.time() - start > a.max_minutes * 60:
+                    status.write_text("continue")
+                    return print("Hết thời gian, đã lưu checkpoint.")
+        offset = 0
+        full = commit(n, (i + 1, 0))  # xong một phần
+        if not a.dump:
+            path.unlink()
+        if full:
+            break
     finish()
 
 if __name__ == "__main__":
