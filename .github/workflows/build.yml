@@ -1,50 +1,39 @@
-name: Build dictionary
+name: Build dictionaries
 on:
   workflow_dispatch:
 permissions:
   contents: write
-  actions: write
-concurrency:
-  group: build-dictionary
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 360
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [en, vi, id, es, pt, fr, de]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Test
-        run: python -m unittest discover -s tests -v
-      - name: Khôi phục checkpoint
+      - run: python -m unittest discover -s tests -v
+      - run: python -u build.py --lang ${{ matrix.lang }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dict-${{ matrix.lang }}
+          path: dist/
+  release:
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          mkdir -p work dist
-          gh release list --limit 100 --json tagName --jq '.[].tagName' > tags.txt
-          if grep -qx checkpoint-en tags.txt; then
-            gh release download checkpoint-en -p state.db.zst -D work
-            zstd -d --rm work/state.db.zst
-          fi
-      - name: Xử lý Wikipedia
-        run: python -u build.py --max-minutes 270 --show 50
-      - name: Lưu JSON
-        run: |
-          shopt -s nullglob
-          files=(dist/*)
-          if [ ${#files[@]} -gt 0 ]; then
-            gh release view dictionary-en >/dev/null 2>&1 || gh release create dictionary-en --title "Từ điển tiếng Anh" --notes "Nguồn: Wikipedia tiếng Anh (CC BY-SA 4.0)"
-            gh release upload dictionary-en "${files[@]}" --clobber
-          fi
-      - name: Lưu checkpoint
-        run: |
-          zstd -T0 -3 work/state.db -o state.db.zst
-          gh release view checkpoint-en >/dev/null 2>&1 || gh release create checkpoint-en --title "Checkpoint" --notes "Tự động" --latest=false
-          gh release upload checkpoint-en state.db.zst --clobber
-      - name: Chạy tiếp
-        run: |
-          if [ "$(cat work/status.txt)" = "continue" ]; then
-            gh workflow run build.yml --ref "$GITHUB_REF_NAME"
-          fi
+          gh release view dictionaries >/dev/null 2>&1 || gh release create dictionaries --title "Từ điển" --notes "Xem meta.license trong JSON"
+          gh release upload dictionaries dist/* --clobber

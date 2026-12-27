@@ -1,36 +1,25 @@
-import bz2, json, sqlite3, subprocess, sys, tempfile, unittest
+import gzip, json, sys, tempfile, unittest
+from collections import Counter
 from pathlib import Path
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import build
 
 class T(unittest.TestCase):
-    def test_text(self):
-        got = list(build.bigrams("[[New York|The city]] {{x}} don\u2019t stop, 'hello world' caf\u00e9 au lait"))
-        self.assertIn(("the", "city"), got)
-        self.assertIn(("don't", "stop"), got)
-        self.assertIn(("hello", "world"), got)
-        self.assertIn(("au", "lait"), got)
-        self.assertNotIn(("stop", "hello"), got)
-
-    def test_resume_and_stop(self):
+    def test_pipeline(self):
+        u, b, t = Counter(), Counter(), Counter()
+        build.count(["Lập trình viên, l’homme 12 abc"] * 3, 100, u, b, t, 1000)
+        self.assertEqual(t["lập trình viên"], 3)
+        self.assertNotIn("viên l'homme", b)
         with tempfile.TemporaryDirectory() as d:
-            d = Path(d)
-            page = "<page><ns>0</ns><revision><text>{}</text></revision></page>"
-            texts = ["good morning", "good night", "good luck", "thank you"]
-            (d / "x.bz2").write_bytes(bz2.compress(
-                ("<mediawiki>" + "".join(page.format(t) for t in texts) + "</mediawiki>").encode()))
-            cmd = [sys.executable, str(ROOT / "build.py"), "--dump", d / "x.bz2", "--work", d / "w",
-                   "--out", d / "o", "--min-count", "1", "--batch", "1", "--milestones", "2,3"]
-            subprocess.run(cmd + ["--max-minutes", "0"], check=True)
-            self.assertEqual((d / "w/status.txt").read_text(), "continue")
-            subprocess.run(cmd, check=True)
-            self.assertEqual((d / "w/status.txt").read_text(), "done")
-            self.assertEqual(json.loads((d / "o/dict_3.json").read_text())["meta"]["pairs"], 3)
-            db = sqlite3.connect(d / "w/state.db")
-            self.assertEqual(db.execute("SELECT sum(c) FROM pairs").fetchone()[0], 3)
-            db.close()
+            build.export("vi", u, b, t, Path(d), {})
+            j = json.loads(Path(d, "final_vi.json").read_text("utf-8"))
+            self.assertEqual(j["context"]["lập trình"], [["viên", 3]])
+            self.assertIn("lập trình\t0\tviên", gzip.open(Path(d, "vi.bin"), "rt", encoding="utf-8").read())
+
+    def test_wiki(self):
+        out = " ".join(build.wiki_lines(["<text a>[[Hà Nội|thủ đô]] đẹp\n", "{{Hộp\n", "rác\n", "}}\n", "hết</text>\n"]))
+        self.assertIn("thủ đô đẹp", out)
+        self.assertNotIn("rác", out)
 
 if __name__ == "__main__":
     unittest.main()
