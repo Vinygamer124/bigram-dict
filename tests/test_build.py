@@ -16,6 +16,10 @@ class T(unittest.TestCase):
             self.assertEqual(j["context"]["lập trình"], [["viên", 3]])
             self.assertIn("lập trình\t0\tviên", gzip.open(Path(d, "vi.bin"), "rt", encoding="utf-8").read())
 
+    def test_turkish_and_tagalog(self):
+        self.assertEqual(list(build.segments("IŞIK İyi", "tr")), [["ışık", "iyi"]])
+        self.assertEqual(list(build.segments("Mag-aral - araw-araw", "tl")), [["mag-aral"], ["araw-araw"]])
+
     def test_wiki(self):
         out = " ".join(build.wiki_lines(["<text a>[[Hà Nội|thủ đô]] đẹp\n", "{{Hộp\n", "rác\n", "}}\n", "hết</text>\n"]))
         self.assertIn("thủ đô đẹp", out)

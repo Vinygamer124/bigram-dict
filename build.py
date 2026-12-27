@@ -4,11 +4,12 @@ import argparse, bz2, gzip, html, io, json, re, time, unicodedata, urllib.reques
 from collections import Counter, defaultdict
 from pathlib import Path
 
-LANGS = {"en": ("eng", "en"), "vi": ("vie", "vi"), "id": ("ind", "id"), "es": ("spa", "es"),
-         "pt": ("por", "pt_br"), "fr": ("fra", "fr"), "de": ("deu", "de")}
+# mã: (mã Tatoeba, mã OpenSubtitles); mã Wikipedia trùng với mã ngôn ngữ
+LANGS = {"it": ("ita", "it"), "nl": ("nld", "nl"), "tl": ("tgl", "tl"), "pl": ("pol", "pl"), "tr": ("tur", "tr")}
 # (tên nguồn, ngân sách token): phụ đề nhiều nhất vì gần với văn nhắn tin
 BUDGET = {"subtitles": 120_000_000, "wikipedia": 80_000_000, "tatoeba": 30_000_000}
 WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)*")
+HYPHEN_WORD = re.compile(r"[^\W\d_]+(?:['-][^\W\d_]+)*")
 BREAK = re.compile(r"[^\w\s']+|\d+|_")
 UA = {"User-Agent": "multi-dict/1.0 (open-source keyboard dictionary)"}
 
@@ -51,13 +52,22 @@ def lines(name, url):
     else:
         yield from text
 
-def segments(line):
-    line = unicodedata.normalize("NFC", line).lower().replace("\u2019", "'")
-    for seg in BREAK.split(line):
+def lower(text, lang):
+    """Tiếng Thổ: I -> ı, İ -> i (str.lower() mặc định làm sai)."""
+    if lang == "tr":
+        text = text.replace("I", "ı").replace("İ", "i")
+    return text.lower()
+
+def segments(line, lang=""):
+    line = lower(unicodedata.normalize("NFC", line), lang).replace("\u2019", "'")
+    # Tagalog dùng gạch nối trong từ (mag-aral, araw-araw)
+    parts = re.split(r"[^\w\s'-]+|\d+|_|(?<!\w)-|-(?!\w)", line) if lang == "tl" else BREAK.split(line)
+    word = HYPHEN_WORD if lang == "tl" else WORD
+    for seg in parts:
         words = [w.strip("'") for w in seg.split()]
         run = []
         for w in words + [""]:
-            if len(w) <= 20 and WORD.fullmatch(w):
+            if len(w) <= 20 and word.fullmatch(w):
                 run.append(w)
             else:
                 if run:
@@ -71,10 +81,10 @@ def prune(c, cap):
             del c[k]
         floor += 1
 
-def count(source, budget, uni, bi, tri, cap):
+def count(source, budget, uni, bi, tri, cap, lang=""):
     used, next_prune = 0, 2_000_000
     for line in source:
-        for run in segments(line):
+        for run in segments(line, lang):
             used += len(run)
             uni.update(run)
             bi.update(f"{a} {b}" for a, b in zip(run, run[1:]))
@@ -106,13 +116,13 @@ def export(lang, uni, bi, tri, out, sources, pairs=1_000_000):
     keep = set(top)
     with gzip.open(out / f"{lang}.bin", "wt", encoding="utf-8", compresslevel=9) as o:
         for w in top:
-            nxt = [x for x, _ in words.get(w, []) if x in keep][:8]
+            nxt = [x for x, _ in words.get(w, []) if x in keep][:3]
             o.write(f"{w}\t{uni[w]}\t{' '.join(nxt)}\n")
         # ngữ cảnh 2 từ: khoá có dấu cách; chỉ giữ 60.000 ngữ cảnh phổ biến nhất
         heads = sorted(ctx, key=lambda h: -sum(n for _, n in ctx[h]))
         written = 0
         for head in heads:
-            nxt = [x for x, n in ctx[head] if x in keep and n >= 3][:4]
+            nxt = [x for x, n in ctx[head] if x in keep and n >= 3][:3]
             if nxt and all(w in keep for w in head.split()):
                 o.write(f"{head}\t0\t{' '.join(nxt)}\n")
                 written += 1
@@ -138,7 +148,7 @@ def main():
                 yield line
         print(f"== {a.lang} / {name}", flush=True)
         try:
-            done[name] = count(timed(lines(name, url)), BUDGET[name], uni, bi, tri, a.cap)
+            done[name] = count(timed(lines(name, url)), BUDGET[name], uni, bi, tri, a.cap, a.lang)
         except (OSError, EOFError) as e:
             print(f"::warning::{name} lỗi: {e}", flush=True)
     if not bi:

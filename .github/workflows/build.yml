@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lang: [en, vi, id, es, pt, fr, de]
+        lang: [it, nl, tl, pl, tr]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
