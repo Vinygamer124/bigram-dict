@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """Bigram + trigram đa ngôn ngữ, nhiều nguồn. Chỉ dùng thư viện chuẩn."""
-import argparse, bz2, gzip, html, io, json, re, time, unicodedata, urllib.request
+import argparse, bz2, gzip, html, http.client, io, json, re, time, unicodedata, urllib.request
 from collections import Counter, defaultdict
 from pathlib import Path
 
 # mã: (mã Tatoeba, mã OpenSubtitles); mã Wikipedia trùng với mã ngôn ngữ
-LANGS = {"it": ("ita", "it"), "nl": ("nld", "nl"), "tl": ("tgl", "tl"), "pl": ("pol", "pl"), "tr": ("tur", "tr")}
+LANGS = {
+    "ms": ("zsm", "ms"), "sv": ("swe", "sv"), "no": ("nob", "no"), "da": ("dan", "da"), "fi": ("fin", "fi"), "is": ("isl", "is"), "cs": ("ces", "cs"), "sk": ("slk", "sk"), "hu": ("hun", "hu"), "ro": ("ron", "ro"), "hr": ("hrv", "hr"), "sl": ("slv", "sl"), "sq": ("sqi", "sq"), "lt": ("lit", "lt"), "lv": ("lvs", "lv"), "et": ("est", "et"), "ca": ("cat", "ca"), "af": ("afr", "af"), "sw": ("swh", "sw")}
 # (tên nguồn, ngân sách token): phụ đề nhiều nhất vì gần với văn nhắn tin
 BUDGET = {"subtitles": 120_000_000, "wikipedia": 80_000_000, "tatoeba": 30_000_000}
 WORD = re.compile(r"[^\W\d_]+(?:'[^\W\d_]+)*")
-HYPHEN_WORD = re.compile(r"[^\W\d_]+(?:['-][^\W\d_]+)*")
+CA_WORD = re.compile(r"[^\W\d_]+(?:['·][^\W\d_]+)*")
 BREAK = re.compile(r"[^\w\s']+|\d+|_")
 UA = {"User-Agent": "multi-dict/1.0 (open-source keyboard dictionary)"}
 
@@ -52,17 +53,11 @@ def lines(name, url):
     else:
         yield from text
 
-def lower(text, lang):
-    """Tiếng Thổ: I -> ı, İ -> i (str.lower() mặc định làm sai)."""
-    if lang == "tr":
-        text = text.replace("I", "ı").replace("İ", "i")
-    return text.lower()
-
 def segments(line, lang=""):
-    line = lower(unicodedata.normalize("NFC", line), lang).replace("\u2019", "'")
-    # Tagalog dùng gạch nối trong từ (mag-aral, araw-araw)
-    parts = re.split(r"[^\w\s'-]+|\d+|_|(?<!\w)-|-(?!\w)", line) if lang == "tl" else BREAK.split(line)
-    word = HYPHEN_WORD if lang == "tl" else WORD
+    line = unicodedata.normalize("NFC", line).lower().replace("\u2019", "'")
+    # Catalan viết "col·legi": dấu chấm giữa là một phần của từ
+    parts = re.split(r"[^\w\s'·]+|\d+|_", line) if lang == "ca" else BREAK.split(line)
+    word = CA_WORD if lang == "ca" else WORD
     for seg in parts:
         words = [w.strip("'") for w in seg.split()]
         run = []
@@ -149,7 +144,7 @@ def main():
         print(f"== {a.lang} / {name}", flush=True)
         try:
             done[name] = count(timed(lines(name, url)), BUDGET[name], uni, bi, tri, a.cap, a.lang)
-        except (OSError, EOFError) as e:
+        except (OSError, EOFError, http.client.HTTPException) as e:
             print(f"::warning::{name} lỗi: {e}", flush=True)
     if not bi:
         raise SystemExit("Không tải được nguồn nào")

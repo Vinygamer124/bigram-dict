@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lang: [it, nl, tl, pl, tr]
+        lang: [ms, sv, "no", da, fi, is, cs, sk, hu, ro, hr, sl, sq, lt, lv, et, ca, af, sw]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,7 +21,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: dict-${{ matrix.lang }}
-          path: dist/
+          path: dist/*.bin
+          if-no-files-found: error
   release:
     needs: build
     if: ${{ !cancelled() }}
@@ -31,9 +32,15 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # .bin đã nén gzip sẵn nên zip chỉ gom file (-0)
+      - run: |
+          cd dist
+          zip -0 ../dictionaries-bin.zip *.bin
+          count=$(ls *.bin | wc -l)
+          [ "$count" -eq 19 ] || echo "::warning::Chỉ có $count/19 ngôn ngữ, xem log job bị lỗi"
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release view dictionaries >/dev/null 2>&1 || gh release create dictionaries --title "Từ điển" --notes "Xem meta.license trong JSON"
-          gh release upload dictionaries dist/* --clobber
+          gh release view dictionaries >/dev/null 2>&1 || gh release create dictionaries --title "Từ điển" --notes "Wikipedia CC BY-SA 4.0; OpenSubtitles (opensubtitles.org) qua OPUS; Tatoeba CC BY 2.0 FR"
+          gh release upload dictionaries dictionaries-bin.zip --clobber
