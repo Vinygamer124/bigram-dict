@@ -1,28 +1,40 @@
-import gzip, json, sys, tempfile, unittest
+import gzip, sys, tempfile, unittest
 from collections import Counter
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import build
+import build, roman, rules
 
 class T(unittest.TestCase):
-    def test_pipeline(self):
-        u, b, t = Counter(), Counter(), Counter()
-        build.count(["Lập trình viên, l’homme 12 abc"] * 3, 100, u, b, t, 1000)
-        self.assertEqual(t["lập trình viên"], 3)
-        self.assertNotIn("viên l'homme", b)
+    def test_rules(self):
+        for lang, w in [("ru", "привет"), ("el", "καλημέρα"), ("he", "שלום"), ("hi", "नमस्ते"),
+                        ("bn", "আমি"), ("ta", "வணக்கம்"), ("ar", "مدرسة"), ("ko", "안녕"), ("ur", "پاکستان")]:
+            self.assertIsNone(rules.reject(w, lang), (lang, w))
+        for lang, w in [("ru", "приveт"), ("uk", "мы"), ("el", "καλημερα"), ("he", "שלומ"),
+                        ("hi", "ािक"), ("ar", "مدرةس"), ("ru", "даааа")]:
+            self.assertIsNotNone(rules.reject(w, lang), (lang, w))
+
+    def test_normalize(self):
+        self.assertEqual(rules.normalize("Ljubav", "sr"), "љубав")
+        self.assertEqual(rules.sr_to_latin("љубав"), "ljubav")
+        self.assertEqual(rules.normalize("مَدْرَسَة", "ar"), "مدرسة")
+
+    def test_select_and_export(self):
+        a = Counter({"привет": 900, "здравствуйте": 100, "превет": 8, "мусор": 90})
+        b = Counter({"привет": 500, "здравствуйте": 80, "превет": 4})
+        c = Counter({"привет": 100, "превет": 3})
+        words, out = build.select("ru", {"a": a, "b": b, "c": c}, None, {"привет", "здравствуйте"})
+        self.assertIn("привет", words)
+        self.assertNotIn("превет", words)
+        self.assertEqual(out["мусор"], "chỉ có ở một nguồn")
         with tempfile.TemporaryDirectory() as d:
-            build.export("vi", u, b, t, Path(d), {})
-            j = json.loads(Path(d, "final_vi.json").read_text("utf-8"))
-            self.assertEqual(j["context"]["lập trình"], [["viên", 3]])
-            self.assertIn("lập trình\t0\tviên", gzip.open(Path(d, "vi.bin"), "rt", encoding="utf-8").read())
+            build.export("ru", words, out, Counter({"привет здравствуйте": 5}), Counter(), Path(d), {}, {})
+            text = gzip.open(Path(d, "ru.bin"), "rt", encoding="utf-8").read()
+            self.assertIn("привет\t1500\tздравствуйте", text)
 
-    def test_catalan(self):
-        self.assertEqual(list(build.segments("Col·legi d’art", "ca")), [["col·legi", "d'art"]])
-
-    def test_wiki(self):
-        out = " ".join(build.wiki_lines(["<text a>[[Hà Nội|thủ đô]] đẹp\n", "{{Hộp\n", "rác\n", "}}\n", "hết</text>\n"]))
-        self.assertIn("thủ đô đẹp", out)
-        self.assertNotIn("rác", out)
+    def test_roman(self):
+        keys = roman.table([("नमस्ते", 10)], "hi", Counter({"namastey": 5}))
+        for k in ("namaste", "namastey", "nmst"):
+            self.assertIn("नमस्ते", keys.get(k, []), (k, list(keys)))
 
 if __name__ == "__main__":
     unittest.main()

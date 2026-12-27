@@ -10,18 +10,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lang: [ms, sv, "no", da, fi, is, cs, sk, hu, ro, hr, sl, sq, lt, lv, et, ca, af, sw]
+        lang: [ru, uk, bg, sr, el, he, fa, ur, hi, bn, ar, ta, ko, th]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y hunspell
+      - run: git clone --depth 1 https://github.com/LibreOffice/dictionaries spellers
+      - if: matrix.lang == 'th'
+        run: pip install pythainlp==5.0.5
       - run: python -m unittest discover -s tests -v
       - run: python -u build.py --lang ${{ matrix.lang }}
       - uses: actions/upload-artifact@v4
         with:
           name: dict-${{ matrix.lang }}
-          path: dist/*.bin
+          path: dist/*
           if-no-files-found: error
   release:
     needs: build
@@ -32,15 +36,20 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      # .bin đã nén gzip sẵn nên zip chỉ gom file (-0)
       - run: |
           cd dist
-          zip -0 ../dictionaries-bin.zip *.bin
+          zip -0 ../dictionaries-hard.zip *.bin *.roman.tsv.gz
+          zip -9 ../dictionaries-hard.zip report_*.json rejected_*.tsv
           count=$(ls *.bin | wc -l)
-          [ "$count" -eq 19 ] || echo "::warning::Chỉ có $count/19 ngôn ngữ, xem log job bị lỗi"
+          [ "$count" -eq 15 ] || echo "::warning::Chỉ có $count/15 file .bin, xem log job bị lỗi"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dictionaries-hard
+          path: dictionaries-hard.zip
+          compression-level: 0
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release view dictionaries >/dev/null 2>&1 || gh release create dictionaries --title "Từ điển" --notes "Wikipedia CC BY-SA 4.0; OpenSubtitles (opensubtitles.org) qua OPUS; Tatoeba CC BY 2.0 FR"
-          gh release upload dictionaries dictionaries-bin.zip --clobber
+          gh release view dictionaries-hard >/dev/null 2>&1 || gh release create dictionaries-hard --title "Từ điển ngôn ngữ khó" --notes "Wikimedia CC BY-SA 4.0; OpenSubtitles qua OPUS; Tatoeba CC BY 2.0 FR; CC-100; LibreOffice dictionaries"
+          gh release upload dictionaries-hard dictionaries-hard.zip --clobber
