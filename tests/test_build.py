@@ -36,5 +36,17 @@ class T(unittest.TestCase):
         for k in ("namaste", "namastey", "nmst"):
             self.assertIn("नमस्ते", keys.get(k, []), (k, list(keys)))
 
+    def test_fixes(self):
+        for lang, word, key in [("hi", "नहीं", "nahi"), ("hi", "अच्छा", "acha"), ("bn", "ভালো", "bhalo"), ("ta", "நன்றி", "nandri")]:
+            self.assertIn(key, roman.variants(word, lang)[1], word)
+        self.assertEqual(list(build.segments("2020년 안녕", "ko", str.split)), [["안녕"]])
+        c = Counter({"है": 5000, "हैः": 10})
+        self.assertNotIn("हैः", build.select("hi", {"a": c, "b": c}, None, {"है", "हैः"})[0])
+        with tempfile.TemporaryDirectory() as d:
+            for ext in ("dic", "aff"):
+                Path(d, "fa-IR." + ext).touch()
+            self.assertEqual(build.find_speller(d, "fa").name, "fa-IR")
+
+
 if __name__ == "__main__":
     unittest.main()

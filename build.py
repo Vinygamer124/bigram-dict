@@ -63,8 +63,8 @@ def lines(name, url):
     else:
         yield from text
 
-# Dấu câu và chữ số ngắt chuỗi bigram
-BREAK = re.compile(r"[.,;:!?()\[\]{}<>«»“”„…—–/\\|=+*%&$@~^_।॥،؛؟۔·]+|\s[-\"']+\s|\d+")
+# Dấu câu ngắt chuỗi bigram; cả cụm có chữ số ("2020년") bị bỏ để không sinh mảnh từ
+BREAK = re.compile(r"[.,;:!?()\[\]{}<>«»“”„…—–/\\|=+*%&$@~^_।॥،؛؟۔·]+|\s[-\"']+\s|\S*\d\S*")
 
 def tokenizer(lang):
     if lang == "th":  # tiếng Thái không có dấu cách
@@ -121,7 +121,7 @@ def wiktionary(lang):
 def find_speller(root, lang):
     """Đường dẫn (không đuôi) tới bộ hunspell trong kho LibreOffice."""
     found = [p.with_suffix("") for p in Path(root).rglob("*.dic")
-             if (p.stem == lang or p.stem.startswith(lang + "_")) and p.with_suffix(".aff").exists()]
+             if re.fullmatch(lang + r"([_-].*)?", p.stem, re.I) and p.with_suffix(".aff").exists()]
     return min(found, key=lambda p: (p.name != lang, len(p.name), p.name), default=None)
 
 def spell(base, words):
@@ -174,8 +174,8 @@ def select(lang, counts, speller, wikt, limit=50_000):
         if not why and v < need:
             why = "chỉ có ở một nguồn"
         if not why and w not in known:
-            # Tên riêng, tiếng lóng: phải có ở nhiều nguồn và đủ phổ biến
-            if v < min(3, len(counts)) or n < (50 if has_speller else 15):
+            # Tên riêng, văn nói, từ vay mượn: nhiều nguồn và đủ dùng, hoặc rất phổ biến
+            if not (v >= min(3, len(counts)) and n >= (30 if has_speller else 15) or n >= 500):
                 why = "không có trong từ điển chuẩn"
         if why:
             out[w] = why
@@ -190,6 +190,12 @@ def select(lang, counts, speller, wikt, limit=50_000):
         for w in group:
             if w != best and w not in known and accepted[w] < accepted[best] * 0.3:
                 out[w] = f"viết nhầm của {best}"
+                del accepted[w]
+    # "हैः": dấu hai chấm bị gõ thành visarga
+    if lang in ("hi", "bn"):
+        for w in [w for w in accepted if w[-1] in "\u0903\u0983"]:
+            if accepted.get(w[:-1], 0) > accepted[w] * 20:
+                out[w] = f"viết nhầm của {w[:-1]}"
                 del accepted[w]
     # Lỗi gõ: từ lạ chỉ cách một từ rất phổ biến một ký tự
     if lang not in ("ko", "th"):
